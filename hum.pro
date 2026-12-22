@@ -15,7 +15,7 @@ SOURCES = \
   src/player.cpp \
   src/mpris.cpp \
   src/util.cpp \
-  src/brave.cpp \
+  src/browser.cpp \
   src/sunopage.cpp
 
 HEADERS = \
@@ -25,7 +25,7 @@ HEADERS = \
   src/player.h \
   src/mpris.h \
   src/util.h \
-  src/brave.h \
+  src/browser.h \
   src/sunopage.h
 
 RESOURCES = src/resources.qrc

@@ -37,14 +37,14 @@ public:
 
   void login();
   void logout();
-  // Reuse a Suno sign-in from Brave instead of signing in here. Returns
+  // Reuse a Suno sign-in from Brave, Chrome or Chromium. Returns
   // an error, or "" when the cookies were handed over (the session check
   // that follows decides whether that counts as signed in).
-  QString importFromBrave();
+  QString importFromBrowser();
   // Read the saved sign-in once the web profile is up. Replaying cookies
   // straight from the constructor isn't reliable, so the engine calls this
   // when its first page has loaded; if nothing usable turns up, the current
-  // sign-in is fetched from Brave.
+  // sign-in is fetched from the browser.
   void start();
   void withToken(const TokenReply &cb);
   void api(const QString &path, const Reply &cb);
@@ -60,6 +60,7 @@ private:
   void fetchToken(const TokenReply &cb);
   void verify();
   void tryCandidates(int from);
+  void openWindow();
 
   QNetworkAccessManager *m_net;
   QWebEngineProfile *m_profile;
@@ -71,12 +72,13 @@ private:
   bool m_sessionOk = false;  // the cookie really opens a session
   // Every __client cookie the profile holds, newest last. There can be more
   // than one (a signed-out one from visiting suno.com, a signed-in one from
-  // Brave), so each is tried until one opens a session.
+  // the browser), so each is tried until one opens a session.
   QList<QPair<QString, QString>> m_candidates;  // (value, auth host)
   bool m_trying = false;
-  // Brave's __client values already copied in, so a stale one isn't copied
+  bool m_loginWanted = false;  // open the window if no sign-in works
+  // The browsers' __client values already copied in, so a stale one isn't copied
   // over and over.
-  QSet<QString> m_fromBrave;
+  QSet<QString> m_fromBrowser;
   // The sign-in that last worked, kept in suno.json. The web profile keeps
   // it too, but its cookie notifications can't be relied on to report it.
   QString m_path;

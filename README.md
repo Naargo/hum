@@ -42,7 +42,11 @@ Spotify only lets each person play through their own developer app, so:
 
 ## Suno
 
-Sign in from the Suno tab. This part is new and not well tested yet.
+Sign in at suno.com in Brave, Chrome or Chromium, then pick "Use my Suno
+sign-in from my browser" in the Suno tab. You can also sign in from Hum's own
+window, but Google won't let you use a Google account there.
+
+This part is new and not well tested yet.
 
 ## Keys
 

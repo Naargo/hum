@@ -1,4 +1,4 @@
-#include "brave.h"
+#include "browser.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -15,17 +15,17 @@
 
 namespace {
 
-// The keyring password Brave encrypts cookies with. Chromium on Linux turns
-// it into an AES-128 key with one round of PBKDF2 over a fixed salt.
-QByteArray cookieKey(QString *error) {
+// The keyring password the browser encrypts cookies with. Chromium on Linux
+// turns it into an AES-128 key with one round of PBKDF2 over a fixed salt.
+QByteArray cookieKey(const browser::Browser &browser, QString *error) {
   QProcess p;
-  p.start("secret-tool", {"lookup", "application", "brave"});
+  p.start("secret-tool", {"lookup", "application", browser.keyring});
   if (!p.waitForFinished(5000) || p.exitCode() != 0) {
-    *error = "Couldn't read Brave's key from the keyring";
+    *error = "Couldn't read " + browser.name + "'s key from the keyring";
     return {};
   }
   QByteArray password = p.readAllStandardOutput().trimmed();
-  if (password.isEmpty()) { *error = "Brave's keyring entry is empty"; return {}; }
+  if (password.isEmpty()) { *error = browser.name + "'s keyring entry is empty"; return {}; }
   return QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha1, password, "saltysalt", 1, 16);
 }
 
@@ -58,27 +58,40 @@ QDateTime fromChromeTime(qint64 us) {
 
 }  // namespace
 
-namespace brave {
+namespace browser {
 
-QList<QNetworkCookie> cookies(const QString &site, QString *error) {
-  QString source = QDir::homePath() + "/.config/BraveSoftware/Brave-Browser/Default/Cookies";
-  if (!QFile::exists(source)) { *error = "Brave isn't installed, or has no profile yet"; return {}; }
+static QString cookiePath(const Browser &browser) {
+  return QDir::homePath() + "/" + browser.profile + "/Cookies";
+}
 
-  QByteArray key = cookieKey(error);
+QList<Browser> installed() {
+  const QList<Browser> known = {
+    {"Brave", ".config/BraveSoftware/Brave-Browser/Default", "brave"},
+    {"Chrome", ".config/google-chrome/Default", "chrome"},
+    {"Chromium", ".config/chromium/Default", "chromium"},
+  };
+  QList<Browser> out;
+  for (const Browser &b : known) if (QFile::exists(cookiePath(b))) out << b;
+  return out;
+}
+
+QList<QNetworkCookie> cookies(const Browser &browser, const QString &site, QString *error) {
+  QString source = cookiePath(browser);
+  QByteArray key = cookieKey(browser, error);
   if (key.isEmpty()) return {};
 
-  // Brave keeps its database locked while it runs, so read a copy.
+  // The browser keeps its database locked while it runs, so read a copy.
   QTemporaryDir tmp;
   QString copy = tmp.path() + "/Cookies";
-  if (!tmp.isValid() || !QFile::copy(source, copy)) { *error = "Couldn't copy Brave's cookies"; return {}; }
+  if (!tmp.isValid() || !QFile::copy(source, copy)) { *error = "Couldn't copy " + browser.name + "'s cookies"; return {}; }
   QFile::copy(source + "-journal", copy + "-journal");
 
   QList<QNetworkCookie> out;
-  const QString conn = "hum-brave-cookies";
+  const QString conn = "hum-browser-cookies";
   {
     QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", conn);
     db.setDatabaseName(copy);
-    if (!db.open()) { *error = "Couldn't open Brave's cookies: " + db.lastError().text(); }
+    if (!db.open()) { *error = "Couldn't open " + browser.name + "'s cookies: " + db.lastError().text(); }
     else {
       // From database version 24 on, Chromium prefixes each value with a
       // SHA-256 of its host before encrypting it.
@@ -91,7 +104,7 @@ QList<QNetworkCookie> cookies(const QString &site, QString *error) {
                 "FROM cookies WHERE host_key = :site OR host_key LIKE :sub");
       q.bindValue(":site", site);
       q.bindValue(":sub", "%." + site);
-      if (!q.exec()) *error = "Couldn't read Brave's cookies: " + q.lastError().text();
+      if (!q.exec()) *error = "Couldn't read " + browser.name + "'s cookies: " + q.lastError().text();
       while (q.next()) {
         QByteArray value = decrypt(q.value(3).toByteArray(), key);
         if (value.isEmpty()) continue;
@@ -108,8 +121,7 @@ QList<QNetworkCookie> cookies(const QString &site, QString *error) {
     }
   }
   QSqlDatabase::removeDatabase(conn);
-  if (out.isEmpty() && error->isEmpty()) *error = "Brave isn't signed in to " + site;
   return out;
 }
 
-}  // namespace brave
+}  // namespace browser

@@ -130,7 +130,7 @@ Panel {
       return out
     }
     if (!suno.loggedIn) {
-      out.push({ kind: "action", id: "suno.importBrave", label: "Use my Suno sign-in from Brave", glyph: gMusic })
+      out.push({ kind: "action", id: "suno.importBrowser", label: "Use my Suno sign-in from my browser", glyph: gMusic })
       out.push({ kind: "action", id: "suno.login", label: suno.loggingIn ? "Finish signing in, in the Suno window" : "Sign in to Suno here", glyph: gMusic })
       return out
     }
@@ -772,6 +772,17 @@ Panel {
                 : tile ? Style.space(56)
                 : Style.space(row.kind === "track" ? 54 : 44)
 
+          // The whole row is clickable. This comes first so the play buttons,
+          // drawn later, sit above it and get their own clicks.
+          MouseArea {
+            anchors.fill: parent
+            enabled: root.selectable(rowItem.row)
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: { root.cursorActive = true; root.cursor = rowItem.index }
+            onClicked: root.activateRow(rowItem.row)
+          }
+
           // Tiles are grey cards; everything else lights up on hover.
           Rectangle {
             anchors.fill: parent
@@ -1006,15 +1017,6 @@ Panel {
               font.family: root.font
               font.pixelSize: Style.font.bodySmall
             }
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            enabled: root.selectable(rowItem.row)
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onEntered: { root.cursorActive = true; root.cursor = rowItem.index }
-            onClicked: root.activateRow(rowItem.row)
           }
         }
       }
