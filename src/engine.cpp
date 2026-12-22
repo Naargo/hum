@@ -142,9 +142,9 @@ void Engine::run(const QString &cmd, const QJsonObject &args, const Done &done) 
 
   if (cmd == "suno.login") { m_errors.remove("suno"); m_suno->login(); ok(); return; }
   if (cmd == "suno.logout") { m_suno->logout(); ok(); return; }
-  if (cmd == "suno.importBrave") {
+  if (cmd == "suno.importBrowser") {
     m_errors.remove("suno");
-    QString error = m_suno->importFromBrave();
+    QString error = m_suno->importFromBrowser();
     if (error.isEmpty()) ok(); else done({}, error);
     return;
   }

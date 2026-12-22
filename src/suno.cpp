@@ -1,6 +1,6 @@
 #include "suno.h"
 #include "util.h"
-#include "brave.h"
+#include "browser.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -48,8 +48,8 @@ void Suno::start() {
   m_profile->cookieStore()->loadAllCookies();
   QTimer::singleShot(5000, this, [this] {
     if (m_sessionOk || m_trying || !m_window.isNull() || m_signedOut) return;
-    QString error = importFromBrave();
-    if (qEnvironmentVariableIsSet("HUM_DEBUG")) qInfo("suno: no saved sign-in worked; copying from Brave: %s", error.isEmpty() ? "ok" : qPrintable(error));
+    QString error = importFromBrowser();
+    if (qEnvironmentVariableIsSet("HUM_DEBUG")) qInfo("suno: no saved sign-in worked; copying from a browser: %s", error.isEmpty() ? "ok" : qPrintable(error));
   });
 }
 
@@ -81,11 +81,12 @@ void Suno::tryCandidates(int from) {
     m_trying = false;
     if (m_sessionOk) return;
     // None of ours works. Suno refreshes the browser's sign-in now and then,
-    // which leaves the copy here stale; fetch the current one from Brave.
-    QString importError = importFromBrave();
-    if (debugOn()) qInfo("suno: none worked; copying from Brave: %s", importError.isEmpty() ? "ok" : qPrintable(importError));
+    // which leaves the copy here stale; fetch the current one from there.
+    QString importError = importFromBrowser();
+    if (debugOn()) qInfo("suno: none worked; copying from a browser: %s", importError.isEmpty() ? "ok" : qPrintable(importError));
     if (importError.isEmpty()) return;  // its cookies come back through cookieAdded
     m_client = m_candidates.isEmpty() ? QString() : m_candidates.last().first;
+    if (m_loginWanted) { openWindow(); return; }
     emit authChanged();
     return;
   }
@@ -97,6 +98,7 @@ void Suno::tryCandidates(int from) {
     if (!token.isEmpty()) {
       m_trying = false;
       m_sessionOk = true;
+      m_loginWanted = false;
       remember();
       emit authChanged();
       return;
@@ -110,8 +112,20 @@ void Suno::tryCandidates(int from) {
 // sign-in still works. Asking Suno (tryCandidates, withToken) decides that.
 void Suno::cookieRemoved(const QNetworkCookie &) {}
 
+// Google refuses to sign people in inside an embedded window like ours, so a
+// sign-in from the browser comes first and the window is the fallback. Right
+// after signing out, go straight to the window: that's how to switch accounts.
 void Suno::login() {
   if (!m_window.isNull()) { m_window->raise(); m_window->activateWindow(); return; }
+  if (!m_signedOut) {
+    m_loginWanted = true;  // tryCandidates opens the window if nothing works
+    if (m_trying || importFromBrowser().isEmpty()) return;
+  }
+  openWindow();
+}
+
+void Suno::openWindow() {
+  m_loginWanted = false;
   QWebEngineView *view = new QWebEngineView(m_profile, nullptr);
   view->setAttribute(Qt::WA_DeleteOnClose);
   view->setWindowTitle("Sign in to Suno");
@@ -126,28 +140,42 @@ void Suno::login() {
   emit authChanged();
 }
 
-QString Suno::importFromBrave() {
-  QString error;
-  QList<QNetworkCookie> found = brave::cookies("suno.com", &error);
-  bool hasClient = false;
-  for (const QNetworkCookie &c : found) hasClient = hasClient || (c.name() == "__client" && c.domain().endsWith("suno.com"));
-  if (!hasClient) return error.isEmpty() ? "Brave isn't signed in to Suno" : error;
-  QString braveClient;
-  for (const QNetworkCookie &c : found) if (c.name() == "__client" && c.domain().endsWith("suno.com")) braveClient = QString::fromUtf8(c.value());
-  if (m_fromBrave.contains(braveClient)) return "Brave's Suno sign-in didn't work either; sign in to suno.com in Brave again";
-  m_fromBrave.insert(braveClient);
-  m_signedOut = false;
-  QWebEngineCookieStore *store = m_profile->cookieStore();
-  QString braveHost = "auth.suno.com";
-  for (const QNetworkCookie &c : found) {
-    QString host = c.domain().startsWith('.') ? c.domain().mid(1) : c.domain();
+// Copies the first sign-in found that hasn't been tried yet. When it turns
+// out not to work, tryCandidates calls again and gets the next browser's.
+QString Suno::importFromBrowser() {
+  QString error, stale;
+  for (const browser::Browser &b : browser::installed()) {
+    QString readError;
+    const QList<QNetworkCookie> found = browser::cookies(b, "suno.com", &readError);
+    if (error.isEmpty()) error = readError;
+    QString client, host;
+    bool signedOut = false;
+    for (const QNetworkCookie &c : found) {
+      if (c.name() == "__client") {
+        client = QString::fromUtf8(c.value());
+        host = c.domain().startsWith('.') ? c.domain().mid(1) : c.domain();
+      }
+      // When the sign-in last changed; Clerk sets 0 for "nobody's signed in".
+      if (c.name() == "__client_uat") signedOut = c.value() == "0";
+    }
+    if (client.isEmpty() || signedOut) continue;
+    if (m_fromBrowser.contains(client)) { stale = b.name; continue; }
+    m_fromBrowser.insert(client);
+    if (qEnvironmentVariableIsSet("HUM_DEBUG")) qInfo("suno: copying the sign-in from %s", qPrintable(b.name));
+
+    m_signedOut = false;
+    m_sessionOk = false;
     // Into the web profile too, so the hidden suno.com page is signed in.
-    store->setCookie(c, QUrl("https://" + host));
-    if (c.name() == "__client") braveHost = host;
+    for (const QNetworkCookie &c : found) {
+      QString h = c.domain().startsWith('.') ? c.domain().mid(1) : c.domain();
+      m_profile->cookieStore()->setCookie(c, QUrl("https://" + h));
+    }
+    addCandidate(client, host);
+    return QString();
   }
-  m_sessionOk = false;
-  addCandidate(braveClient, braveHost);
-  return QString();
+  if (!stale.isEmpty()) return stale + "'s Suno sign-in didn't work; sign in to suno.com in " + stale + " again";
+  if (!error.isEmpty()) return error;
+  return "Sign in to suno.com in Brave, Chrome or Chromium first";
 }
 
 void Suno::logout() {
